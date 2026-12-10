@@ -1,0 +1,431 @@
+package com.verticaldl.app
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.slider.Slider
+import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Tela de edição: prévia fixa em cima, opções em rolagem, botões no rodapé. */
+class EditorActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_FILE = "file"
+        const val EXTRA_TITLE = "title"
+
+        private val PALETA = listOf(
+            Color.BLACK, Color.WHITE, Color.rgb(128, 128, 128), Color.rgb(229, 57, 53),
+            Color.rgb(240, 138, 36), Color.rgb(253, 216, 53), Color.rgb(67, 160, 71),
+            Color.rgb(0, 255, 0), Color.rgb(30, 136, 229), Color.rgb(142, 36, 170),
+            Color.rgb(236, 64, 122), Color.rgb(109, 76, 65),
+        )
+    }
+
+    private lateinit var file: File
+    private var frames: List<Bitmap> = emptyList()
+    private var durationMs = 0L
+    private var frameIdx = 1
+
+    private var fundo = Fundo.COR
+    private var cor = Color.BLACK
+    private var imagem: Bitmap? = null
+    private var titleBmp: Bitmap? = null
+    private var busy = false
+    private var ultimoVideo: Pair<Uri, String>? = null
+
+    // Views
+    private lateinit var preview: ImageView
+    private lateinit var frameViews: List<ImageView>
+    private lateinit var chipCor: Chip
+    private lateinit var chipDesfocado: Chip
+    private lateinit var chipImagem: Chip
+    private lateinit var chipTransparente: Chip
+    private lateinit var rowCores: View
+    private lateinit var paleta: LinearLayout
+    private lateinit var btnFoto: MaterialButton
+    private lateinit var txtTransparente: View
+    private lateinit var sldZoom: Slider
+    private lateinit var sldX: Slider
+    private lateinit var sldY: Slider
+    private lateinit var swTitulo: MaterialSwitch
+    private lateinit var boxTitulo: View
+    private lateinit var edtTitulo: TextInputEditText
+    private lateinit var sldTamanho: Slider
+    private lateinit var sldTituloY: Slider
+    private lateinit var grpCor: RadioGroup
+    private lateinit var chkCaixa: MaterialCheckBox
+    private lateinit var progress: LinearProgressIndicator
+    private lateinit var txtStatus: TextView
+    private lateinit var btnGerar: MaterialButton
+    private lateinit var btnSemLayout: MaterialButton
+    private lateinit var btnCompartilhar: MaterialButton
+
+    private val escolherFoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) {
+            if (imagem == null) selecionarFundo(Fundo.COR)
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            try {
+                val bmp = withContext(Dispatchers.IO) { VideoLayout.loadCoverImage(applicationContext, uri) }
+                imagem?.recycle()
+                imagem = bmp
+                selecionarFundo(Fundo.IMAGEM)
+            } catch (e: Exception) {
+                toast("Não consegui abrir a foto")
+                if (imagem == null) selecionarFundo(Fundo.COR)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_editor)
+
+        val path = intent.getStringExtra(EXTRA_FILE)
+        if (path == null || !File(path).exists()) {
+            toast("Vídeo não encontrado")
+            finish()
+            return
+        }
+        file = File(path)
+        val videoTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+
+        bindViews()
+        montarPaleta()
+
+        edtTitulo.setText(videoTitle)
+        swTitulo.isChecked = videoTitle.isNotBlank()
+        boxTitulo.visibility = if (swTitulo.isChecked) View.VISIBLE else View.GONE
+
+        configurarEventos()
+        selecionarFundo(Fundo.COR)
+
+        lifecycleScope.launch {
+            mostrarStatus("Lendo vídeo...")
+            try {
+                val info = Engine.readInfo(file)
+                frames = info.frames
+                durationMs = info.durationMs
+                frameIdx = frames.size / 2
+                frames.forEachIndexed { i, b -> frameViews.getOrNull(i)?.setImageBitmap(b) }
+                marcarFrame()
+                mostrarStatus(null)
+                atualizar()
+            } catch (e: Exception) {
+                mostrarStatus("Erro: ${e.message}")
+            }
+        }
+    }
+
+    private fun bindViews() {
+        preview = findViewById(R.id.preview)
+        frameViews = listOf(findViewById(R.id.frame0), findViewById(R.id.frame1), findViewById(R.id.frame2))
+        chipCor = findViewById(R.id.chipCor)
+        chipDesfocado = findViewById(R.id.chipDesfocado)
+        chipImagem = findViewById(R.id.chipImagem)
+        chipTransparente = findViewById(R.id.chipTransparente)
+        rowCores = findViewById(R.id.rowCores)
+        paleta = findViewById(R.id.paleta)
+        btnFoto = findViewById(R.id.btnFoto)
+        txtTransparente = findViewById(R.id.txtTransparente)
+        sldZoom = findViewById(R.id.sldZoom)
+        sldX = findViewById(R.id.sldX)
+        sldY = findViewById(R.id.sldY)
+        swTitulo = findViewById(R.id.swTitulo)
+        boxTitulo = findViewById(R.id.boxTitulo)
+        edtTitulo = findViewById(R.id.edtTitulo)
+        sldTamanho = findViewById(R.id.sldTamanho)
+        sldTituloY = findViewById(R.id.sldTituloY)
+        grpCor = findViewById(R.id.grpCor)
+        chkCaixa = findViewById(R.id.chkCaixa)
+        progress = findViewById(R.id.progress)
+        txtStatus = findViewById(R.id.txtStatus)
+        btnGerar = findViewById(R.id.btnGerar)
+        btnSemLayout = findViewById(R.id.btnSemLayout)
+        btnCompartilhar = findViewById(R.id.btnCompartilhar)
+    }
+
+    private fun configurarEventos() {
+        frameViews.forEachIndexed { i, v ->
+            v.setOnClickListener {
+                if (i < frames.size) {
+                    frameIdx = i
+                    marcarFrame()
+                    atualizar()
+                }
+            }
+        }
+
+        chipCor.setOnClickListener { selecionarFundo(Fundo.COR) }
+        chipDesfocado.setOnClickListener { selecionarFundo(Fundo.DESFOCADO) }
+        chipTransparente.setOnClickListener { selecionarFundo(Fundo.TRANSPARENTE) }
+        chipImagem.setOnClickListener {
+            if (imagem == null) abrirGaleria() else selecionarFundo(Fundo.IMAGEM)
+        }
+        btnFoto.setOnClickListener { abrirGaleria() }
+
+        swTitulo.setOnCheckedChangeListener { _, on ->
+            boxTitulo.visibility = if (on) View.VISIBLE else View.GONE
+            atualizar()
+        }
+        grpCor.setOnCheckedChangeListener { _, _ -> atualizar() }
+        chkCaixa.setOnCheckedChangeListener { _, _ -> atualizar() }
+        edtTitulo.doAfterTextChanged { atualizar() }
+        listOf(sldZoom, sldX, sldY, sldTamanho, sldTituloY).forEach { s ->
+            s.addOnChangeListener { _, _, _ -> atualizar() }
+        }
+
+        btnGerar.setOnClickListener { gerar() }
+        btnSemLayout.setOnClickListener { salvarOriginal() }
+        btnCompartilhar.setOnClickListener {
+            ultimoVideo?.let { (uri, mime) -> ShareHelper.show(this, uri, mime, "Compartilhar em:") }
+        }
+    }
+
+    private fun abrirGaleria() {
+        escolherFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    // ---------------- Fundo ----------------
+
+    private fun selecionarFundo(f: Fundo) {
+        fundo = f
+        chipCor.isChecked = f == Fundo.COR
+        chipDesfocado.isChecked = f == Fundo.DESFOCADO
+        chipImagem.isChecked = f == Fundo.IMAGEM
+        chipTransparente.isChecked = f == Fundo.TRANSPARENTE
+        rowCores.visibility = if (f == Fundo.COR) View.VISIBLE else View.GONE
+        btnFoto.visibility = if (f == Fundo.IMAGEM) View.VISIBLE else View.GONE
+        btnFoto.text = if (imagem == null) "Escolher foto da galeria" else "Trocar foto"
+        txtTransparente.visibility = if (f == Fundo.TRANSPARENTE) View.VISIBLE else View.GONE
+        if (f == Fundo.COR) ajustarCorDoTitulo()
+        atualizar()
+    }
+
+    /** Fundo claro pede texto preto; fundo escuro pede texto branco. */
+    private fun ajustarCorDoTitulo() {
+        val claro = ColorUtils.calculateLuminance(cor) > 0.6
+        val atual = grpCor.checkedRadioButtonId
+        if (claro && atual == R.id.rbCorBranco) grpCor.check(R.id.rbCorPreto)
+        if (!claro && atual == R.id.rbCorPreto) grpCor.check(R.id.rbCorBranco)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun montarPaleta() {
+        paleta.removeAllViews()
+        PALETA.forEach { c ->
+            paleta.addView(View(this).apply {
+                tag = c
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
+                setOnClickListener { escolherCor(c) }
+            })
+        }
+        // Botão de cor personalizada
+        paleta.addView(TextView(this).apply {
+            text = "🎨"
+            textSize = 20f
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.parseColor("#7FD1C3"))
+            }
+            setOnClickListener { corPersonalizada() }
+        })
+        pintarPaleta()
+    }
+
+    private fun pintarPaleta() {
+        for (i in 0 until paleta.childCount) {
+            val v = paleta.getChildAt(i)
+            val c = v.tag as? Int ?: continue
+            val sel = c == cor
+            v.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(c)
+                setStroke(if (sel) dp(3) else dp(1), if (sel) Color.parseColor("#7FD1C3") else Color.parseColor("#55FFFFFF"))
+            }
+        }
+    }
+
+    private fun escolherCor(c: Int) {
+        cor = c
+        pintarPaleta()
+        selecionarFundo(Fundo.COR)
+    }
+
+    private fun corPersonalizada() {
+        val hsv = FloatArray(3).also { Color.colorToHSV(cor, it) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+        }
+        val amostra = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56))
+            setBackgroundColor(cor)
+        }
+        box.addView(amostra)
+
+        fun slider(rotulo: String, max: Float, valor: Float): Slider {
+            box.addView(TextView(this).apply {
+                text = rotulo
+                setTextColor(Color.parseColor("#9A9A9A"))
+                setPadding(0, dp(10), 0, 0)
+            })
+            return Slider(this).apply {
+                valueFrom = 0f
+                valueTo = max
+                value = valor.coerceIn(0f, max)
+                box.addView(this)
+            }
+        }
+
+        val sH = slider("Cor", 360f, hsv[0])
+        val sS = slider("Intensidade", 100f, hsv[1] * 100f)
+        val sV = slider("Brilho", 100f, hsv[2] * 100f)
+        fun atual() = Color.HSVToColor(floatArrayOf(sH.value, sS.value / 100f, sV.value / 100f))
+        listOf(sH, sS, sV).forEach { s -> s.addOnChangeListener { _, _, _ -> amostra.setBackgroundColor(atual()) } }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Cor personalizada")
+            .setView(box)
+            .setPositiveButton("Usar") { _, _ -> escolherCor(atual()) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------------- Prévia ----------------
+
+    private fun layoutCfg() = LayoutConfig(
+        fundo = fundo,
+        cor = cor,
+        imagem = imagem,
+        zoom = sldZoom.value / 100f,
+        posX = sldX.value / 100f,
+        posY = sldY.value / 100f,
+    )
+
+    private fun titleCfg() = TitleConfig(
+        show = swTitulo.isChecked,
+        text = edtTitulo.text?.toString().orEmpty(),
+        size = sldTamanho.value,
+        posY = sldTituloY.value / 100f,
+        cor = when (grpCor.checkedRadioButtonId) {
+            R.id.rbCorPreto -> CorTitulo.PRETO
+            R.id.rbCorAmarelo -> CorTitulo.AMARELO
+            else -> CorTitulo.BRANCO
+        },
+        caixa = chkCaixa.isChecked,
+    )
+
+    private fun atualizar() {
+        if (frames.isEmpty()) return
+        val t = titleCfg()
+        titleBmp?.recycle()
+        titleBmp = TitleRenderer.render(t)
+        preview.setImageBitmap(VideoLayout.preview(frames[frameIdx], layoutCfg(), titleBmp, t.posY))
+    }
+
+    private fun marcarFrame() {
+        frameViews.forEachIndexed { i, v ->
+            v.setBackgroundColor(if (i == frameIdx) Color.parseColor("#F08A24") else Color.TRANSPARENT)
+        }
+    }
+
+    // ---------------- Gerar / salvar ----------------
+
+    private fun gerar() {
+        if (busy || frames.isEmpty()) return
+        val ref = frames[frameIdx]
+        setBusy(true)
+        lifecycleScope.launch {
+            try {
+                val out = Engine.applyLayout(
+                    applicationContext, file, ref.width, ref.height, durationMs, layoutCfg(), titleCfg(),
+                ) { p -> runOnUiThread { setProgresso(p, "Gerando vídeo... ${p.toInt()}%") } }
+                val uri = withContext(Dispatchers.IO) { Engine.saveToGallery(applicationContext, out.file) }
+                concluido(uri, Engine.mimeOf(out.file), out.note)
+            } catch (e: Exception) {
+                mostrarStatus("Erro ao gerar: ${e.message?.take(400)}")
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun salvarOriginal() {
+        if (busy) return
+        setBusy(true)
+        lifecycleScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) { Engine.saveToGallery(applicationContext, file) }
+                concluido(uri, Engine.mimeOf(file), null)
+            } catch (e: Exception) {
+                mostrarStatus("Erro ao salvar: ${e.message}")
+            } finally {
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun concluido(uri: Uri, mime: String, aviso: String?) {
+        ultimoVideo = uri to mime
+        btnCompartilhar.visibility = View.VISIBLE
+        mostrarStatus("✅ Salvo em Galeria › Movies/VerticalDL" + (aviso?.let { "\n$it" } ?: ""))
+        ShareHelper.show(this, uri, mime)
+    }
+
+    // ---------------- UI ----------------
+
+    private fun setBusy(b: Boolean) {
+        busy = b
+        btnGerar.isEnabled = !b
+        btnSemLayout.isEnabled = !b
+        progress.visibility = if (b) View.VISIBLE else View.GONE
+        if (b) {
+            progress.isIndeterminate = true
+            mostrarStatus("Processando...")
+        }
+    }
+
+    private fun setProgresso(p: Float, msg: String) {
+        if (p > 0f) {
+            progress.isIndeterminate = false
+            progress.setProgressCompat(p.toInt(), true)
+        }
+        mostrarStatus(msg)
+    }
+
+    private fun mostrarStatus(msg: String?) {
+        txtStatus.text = msg.orEmpty()
+        txtStatus.visibility = if (msg.isNullOrBlank()) View.GONE else View.VISIBLE
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+}

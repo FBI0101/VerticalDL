@@ -33,28 +33,31 @@ object Engine {
         }
     }
 
+    // ---------------- Saúde do yt-dlp ----------------
+
     /** Impede que a atualização do yt-dlp aconteça ao mesmo tempo que um download. */
     private val ytLock = Mutex()
 
-    /** Atualiza o yt-dlp sozinho, para não quebrar quando os sites mudam. */
-    suspend fun tryUpdate(ctx: Context): String? = withContext(Dispatchers.IO) {
+    private fun ytDlpWorks(): Boolean = runCatching {
+        val req = YoutubeDLRequest(emptyList<String>()).apply { addOption("--version") }
+        YoutubeDL.getInstance().execute(req).exitCode == 0
+    }.getOrDefault(false)
+
+    /**
+     * Roda ao abrir o app: confere o yt-dlp, conserta se estiver danificado,
+     * tenta atualizar e confere de novo (se a atualização quebrar, volta para a versão do app).
+     */
+    suspend fun checkAndUpdate(ctx: Context) = withContext(Dispatchers.IO) {
         ytLock.withLock {
-            val result = runCatching {
-                ensureReady(ctx)
-                YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE)?.name
-            }.getOrNull()
-            // Confere se o yt-dlp continua funcionando depois de atualizar
-            val ok = runCatching {
-                val req = YoutubeDLRequest(emptyList<String>()).apply { addOption("--version") }
-                YoutubeDL.getInstance().execute(req).exitCode == 0
-            }.getOrDefault(false)
-            if (!ok) repairYtDlp(ctx)
-            result
+            runCatching { ensureReady(ctx) }
+            if (!ytDlpWorks()) repairYtDlp(ctx)
+            runCatching { YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE) }
+            if (!ytDlpWorks()) repairYtDlp(ctx)
         }
     }
 
     private fun isCorrupted(e: Throwable): Boolean {
-        val msg = (e.message.orEmpty() + e.cause?.message.orEmpty())
+        val msg = e.message.orEmpty() + e.cause?.message.orEmpty()
         return msg.contains("ZipImportError") || msg.contains("bad local file", ignoreCase = true) ||
             msg.contains("zipimport", ignoreCase = true)
     }
@@ -83,9 +86,16 @@ object Engine {
                     downloadOnce(ctx, url, onProgress)
                 } catch (e: Exception) {
                     if (!isCorrupted(e)) throw e
-                    // yt-dlp danificado: restaura e tenta de novo uma vez
+                    // yt-dlp danificado: restaura a versão do app e tenta de novo uma vez
                     repairYtDlp(ctx)
-                    downloadOnce(ctx, url, onProgress)
+                    try {
+                        downloadOnce(ctx, url, onProgress)
+                    } catch (e2: Exception) {
+                        if (isCorrupted(e2)) {
+                            error("O componente de download está danificado. Vá em Configurações › Apps › VerticalDL › Armazenamento › Limpar dados e abra o app de novo.")
+                        }
+                        throw e2
+                    }
                 }
             }
         }
@@ -137,6 +147,9 @@ object Engine {
 
     // ---------------- Layout 9:16 ----------------
 
+    /** note = aviso para mostrar ao usuário (ex.: transparência indisponível). */
+    class Output(val file: File, val note: String?)
+
     /**
      * srcW/srcH = tamanho do vídeo já rotacionado (o mesmo dos frames).
      * Usamos a proporção do frame, então o tamanho exato não importa.
@@ -150,50 +163,95 @@ object Engine {
         cfg: LayoutConfig,
         title: TitleConfig,
         onProgress: (Float) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
+    ): Output = withContext(Dispatchers.IO) {
         ensureReady(ctx)
-        val out = File(input.parentFile, "vertical.mp4")
+        val dir = input.parentFile!!
 
         // Título vira um PNG transparente 1080px de largura, sobreposto pelo FFmpeg
         val titleBmp = TitleRenderer.render(title)
+        val titleY = titleBmp?.let { TitleRenderer.y(it.height, title.posY) }
         val titlePng = titleBmp?.let { bmp ->
-            File(input.parentFile, "titulo.png").also { f ->
+            File(dir, "titulo.png").also { f ->
                 f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 bmp.recycle()
             }
         }
-        val titleY = titleBmp?.let { TitleRenderer.y(it.height, title.posY) }
-        val filter = VideoLayout.ffmpegFilter(srcW, srcH, cfg, titleY)
-        val titleInput = titlePng?.let { listOf("-i", it.absolutePath) } ?: emptyList()
 
-        fun args(videoCodec: List<String>) = listOf(
-            "-i", input.absolutePath,
-        ) + titleInput + listOf(
-            "-filter_complex", filter,
-            "-map", "[v]", "-map", "0:a?",
-        ) + videoCodec + listOf(
-            "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",
-            out.absolutePath,
+        // Foto de fundo (já recortada em 1080x1920)
+        val bgJpg = if (cfg.fundo == Fundo.IMAGEM && cfg.imagem != null) {
+            File(dir, "fundo.jpg").also { f ->
+                f.outputStream().use { cfg.imagem.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            }
+        } else null
+
+        fun build(c: LayoutConfig, out: File, codec: List<String>): List<String> {
+            val args = mutableListOf("-i", input.absolutePath)
+            var next = 1
+            var bgIdx: Int? = null
+            if (c.fundo == Fundo.IMAGEM && bgJpg != null) {
+                args += listOf("-loop", "1", "-framerate", "30", "-i", bgJpg.absolutePath)
+                bgIdx = next++
+            }
+            var titleIdx: Int? = null
+            if (titlePng != null) {
+                args += listOf("-i", titlePng.absolutePath)
+                titleIdx = next++
+            }
+            val filter = VideoLayout.ffmpegFilter(srcW, srcH, c, bgIdx, titleIdx, titleY)
+            return args + listOf("-filter_complex", filter, "-map", "[v]", "-map", "0:a?") +
+                codec + listOf(out.absolutePath)
+        }
+
+        val aac = listOf("-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart")
+        val mp4Codecs = listOf(
+            listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "23") + aac,
+            // se o ffmpeg embutido não tiver x264, usa mpeg4 (sempre disponível)
+            listOf("-c:v", "mpeg4", "-q:v", "3") + aac,
         )
 
-        try {
-            FFmpegRunner.run(ctx, args(listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "23")), durationMs, onProgress)
-        } catch (e: Exception) {
-            // Se o ffmpeg embutido não tiver x264, usa o codificador mpeg4 (sempre disponível)
-            FFmpegRunner.run(ctx, args(listOf("-c:v", "mpeg4", "-q:v", "3")), durationMs, onProgress)
+        fun runMp4(c: LayoutConfig): File {
+            val out = File(dir, "vertical.mp4")
+            var last: Exception? = null
+            for (codec in mp4Codecs) {
+                try {
+                    FFmpegRunner.run(ctx, build(c, out, codec), durationMs, onProgress)
+                    return out
+                } catch (e: Exception) {
+                    last = e
+                }
+            }
+            throw last ?: IllegalStateException("Falha ao gerar o vídeo")
         }
-        out
+
+        if (cfg.fundo == Fundo.TRANSPARENTE) {
+            val out = File(dir, "vertical.webm")
+            val vp9 = listOf(
+                "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "32",
+                "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+                "-c:a", "libopus", "-b:a", "128k",
+            )
+            try {
+                FFmpegRunner.run(ctx, build(cfg, out, vp9), durationMs, onProgress)
+                Output(out, "Salvo em WebM com fundo transparente (para usar em editores).")
+            } catch (e: Exception) {
+                val f = runMp4(cfg.copy(fundo = Fundo.COR, cor = VideoLayout.CHROMA_GREEN))
+                Output(f, "Este celular não gera vídeo transparente. Saiu com fundo verde (chroma key) para remover no editor.")
+            }
+        } else {
+            Output(runMp4(cfg), null)
+        }
     }
 
     // ---------------- Galeria ----------------
+
+    fun mimeOf(file: File) = if (file.extension.equals("webm", true)) "video/webm" else "video/mp4"
 
     /** Salva em Movies/VerticalDL. Não precisa de permissão no Android 10+. */
     fun saveToGallery(ctx: Context, file: File): Uri {
         val ext = file.extension.ifBlank { "mp4" }
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "VerticalDL_${System.currentTimeMillis()}.$ext")
-            put(MediaStore.Video.Media.MIME_TYPE, if (ext == "webm") "video/webm" else "video/mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, mimeOf(file))
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/VerticalDL")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }

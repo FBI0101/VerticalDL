@@ -1,20 +1,29 @@
 package com.verticaldl.app
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-enum class Fundo { PRETO, BRANCO, DESFOCADO }
+enum class Fundo { COR, DESFOCADO, IMAGEM, TRANSPARENTE }
 
-/** zoom, posX e posY vão de 0f a 1f. */
+/**
+ * zoom, posX e posY vão de 0f a 1f.
+ * cor = usada quando fundo == COR. imagem = foto já recortada em 1080x1920 (fundo == IMAGEM).
+ */
 data class LayoutConfig(
-    val fundo: Fundo = Fundo.PRETO,
+    val fundo: Fundo = Fundo.COR,
+    val cor: Int = Color.BLACK,
+    val imagem: Bitmap? = null,
     val zoom: Float = 0f,
     val posX: Float = 0.5f,
     val posY: Float = 0.5f,
@@ -27,6 +36,7 @@ data class LayoutConfig(
 object VideoLayout {
     const val OUT_W = 1080
     const val OUT_H = 1920
+    val CHROMA_GREEN = Color.rgb(0, 255, 0)
 
     data class Placement(val w: Int, val h: Int, val x: Int, val y: Int)
 
@@ -46,31 +56,51 @@ object VideoLayout {
 
     /**
      * filter_complex do FFmpeg. Saída rotulada [v].
-     * titleY != null => existe uma 2ª entrada (-i titulo.png) sobreposta nessa altura.
+     * Entrada 0 = vídeo. bgInput = índice da foto de fundo. titleInput = índice do PNG do título.
      */
-    fun ffmpegFilter(srcW: Int, srcH: Int, cfg: LayoutConfig, titleY: Int? = null): String {
+    fun ffmpegFilter(
+        srcW: Int,
+        srcH: Int,
+        cfg: LayoutConfig,
+        bgInput: Int? = null,
+        titleInput: Int? = null,
+        titleY: Int? = null,
+    ): String {
         val p = place(srcW, srcH, cfg)
-        val fg = "scale=${p.w}:${p.h},setsar=1"
-        val base = when (cfg.fundo) {
-            Fundo.DESFOCADO ->
-                "[0:v]split=2[a][b];" +
-                    // desfoca numa versão pequena (rápido) e depois amplia
-                    "[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480," +
-                    "boxblur=10:2,scale=$OUT_W:$OUT_H,setsar=1[bg];" +
-                    "[b]$fg[fg];" +
-                    "[bg][fg]overlay=${p.x}:${p.y}[base]"
-            else -> {
-                val cor = if (cfg.fundo == Fundo.PRETO) "black" else "white"
-                "color=c=$cor:s=${OUT_W}x$OUT_H:r=30[bg];" +
-                    "[0:v]$fg[fg];" +
-                    "[bg][fg]overlay=${p.x}:${p.y}:shortest=1[base]"
+        val size = "${OUT_W}x$OUT_H"
+        val parts = mutableListOf<String>()
+
+        val fgSrc: String
+        if (cfg.fundo == Fundo.DESFOCADO) {
+            parts += "[0:v]split=2[v0][v1]"
+            // desfoca numa versão pequena (rápido) e depois amplia
+            parts += "[v0]scale=270:480:force_original_aspect_ratio=increase,crop=270:480," +
+                "boxblur=10:2,scale=$OUT_W:$OUT_H,setsar=1[bg]"
+            fgSrc = "[v1]"
+        } else {
+            fgSrc = "[0:v]"
+            parts += when {
+                cfg.fundo == Fundo.IMAGEM && bgInput != null ->
+                    "[$bgInput:v]scale=$OUT_W:$OUT_H,setsar=1,fps=30,format=yuv420p[bg]"
+                cfg.fundo == Fundo.TRANSPARENTE ->
+                    "color=c=black@0.0:s=$size:r=30,format=yuva420p[bg]"
+                else ->
+                    "color=c=0x%06X:s=$size:r=30[bg]".format(cfg.cor and 0xFFFFFF)
             }
         }
-        return if (titleY != null) {
-            "$base;[base][1:v]overlay=0:$titleY,format=yuv420p[v]"
+        parts += "${fgSrc}scale=${p.w}:${p.h},setsar=1[fg]"
+
+        val alpha = cfg.fundo == Fundo.TRANSPARENTE
+        val ovFmt = if (alpha) ":format=auto" else ""
+        parts += "[bg][fg]overlay=${p.x}:${p.y}:shortest=1$ovFmt[base]"
+
+        val outFmt = if (alpha) "yuva420p" else "yuv420p"
+        parts += if (titleInput != null && titleY != null) {
+            "[base][$titleInput:v]overlay=0:$titleY$ovFmt,format=$outFmt[v]"
         } else {
-            "$base;[base]format=yuv420p[v]"
+            "[base]format=$outFmt[v]"
         }
+        return parts.joinToString(";")
     }
 
     /** Gera a prévia 9:16 a partir de um frame. */
@@ -79,16 +109,20 @@ object VideoLayout {
         cfg: LayoutConfig,
         title: Bitmap? = null,
         titlePosY: Float = 0f,
-        pw: Int = 270,
-        ph: Int = 480,
+        pw: Int = 360,
+        ph: Int = 640,
     ): Bitmap {
         val out = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
         when (cfg.fundo) {
-            Fundo.PRETO -> c.drawColor(Color.BLACK)
-            Fundo.BRANCO -> c.drawColor(Color.WHITE)
+            Fundo.COR -> c.drawColor(cfg.cor)
+            Fundo.TRANSPARENTE -> drawChecker(c, pw, ph)
+            Fundo.IMAGEM -> {
+                val img = cfg.imagem
+                if (img != null) c.drawBitmap(img, null, Rect(0, 0, pw, ph), paint) else c.drawColor(Color.BLACK)
+            }
             Fundo.DESFOCADO -> {
                 // reduz muito e amplia com filtro = desfoque barato
                 val tiny = Bitmap.createBitmap(18, 32, Bitmap.Config.ARGB_8888)
@@ -110,12 +144,36 @@ object VideoLayout {
         return out
     }
 
-    private fun drawCover(c: Canvas, bmp: Bitmap, w: Int, h: Int, paint: Paint) {
+    private fun drawChecker(c: Canvas, w: Int, h: Int) {
+        val cell = 16
+        val p = Paint()
+        for (y in 0 until h step cell) for (x in 0 until w step cell) {
+            p.color = if ((x / cell + y / cell) % 2 == 0) Color.rgb(200, 200, 200) else Color.rgb(150, 150, 150)
+            c.drawRect(x.toFloat(), y.toFloat(), (x + cell).toFloat(), (y + cell).toFloat(), p)
+        }
+    }
+
+    fun drawCover(c: Canvas, bmp: Bitmap, w: Int, h: Int, paint: Paint) {
         val s = max(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
         val dw = bmp.width * s
         val dh = bmp.height * s
         val l = (w - dw) / 2f
         val t = (h - dh) / 2f
         c.drawBitmap(bmp, null, RectF(l, t, l + dw, t + dh), paint)
+    }
+
+    /** Abre uma foto da galeria e recorta para preencher 1080x1920 (já corrige rotação). */
+    fun loadCoverImage(ctx: Context, uri: Uri, w: Int = OUT_W, h: Int = OUT_H): Bitmap {
+        val src = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val iw = info.size.width
+            val ih = info.size.height
+            val s = max(w.toFloat() / iw, h.toFloat() / ih)
+            if (s < 1f) d.setTargetSize(ceil(iw * s).toInt().coerceAtLeast(1), ceil(ih * s).toInt().coerceAtLeast(1))
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        drawCover(Canvas(out), src, w, h, Paint(Paint.FILTER_BITMAP_FLAG))
+        src.recycle()
+        return out
     }
 }
