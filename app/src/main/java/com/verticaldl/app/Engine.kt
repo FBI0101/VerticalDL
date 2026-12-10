@@ -51,7 +51,8 @@ object Engine {
         ytLock.withLock {
             runCatching { ensureReady(ctx) }
             if (!ytDlpWorks()) repairYtDlp(ctx)
-            runCatching { YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE) }
+            // NIGHTLY tem as correções mais recentes do YouTube (SABR etc.)
+            runCatching { YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY) }
             if (!ytDlpWorks()) repairYtDlp(ctx)
         }
     }
@@ -111,6 +112,8 @@ object Engine {
                 addOption("--merge-output-format", "mp4")
                 addOption("--write-info-json")   // traz o título do vídeo
                 addOption("-o", "${dir.absolutePath}/video.%(ext)s")
+                // Contorna SABR do YouTube: usa clientes que ainda entregam URL HTTPS
+                addOption("--extractor-args", "youtube:player-client=tv,ios,android,web_safari")
             }
             YoutubeDL.getInstance().execute(req, processId = null) { progress, _, _ ->
                 onProgress(progress.coerceIn(0f, 100f))
