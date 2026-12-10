@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +29,13 @@ jobs:
         with:
           name: VerticalDL-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # Link fixo para baixar direto no celular:
+      # https://github.com/<usuario>/VerticalDL/releases/latest/download/VerticalDL.apk
+      - name: Publicar APK em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk VerticalDL.apk
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest VerticalDL.apk --latest -t "VerticalDL (última versão)" -n "APK gerado automaticamente a partir do commit ${GITHUB_SHA::7}"
