@@ -3,6 +3,9 @@ name: Gerar APK
 on:
   push:
   workflow_dispatch:
+  # Recompila toda segunda-feira para o APK sempre trazer o yt-dlp mais novo
+  schedule:
+    - cron: "0 9 * * 1"
 
 permissions:
   contents: write
@@ -17,6 +20,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Baixar yt-dlp mais novo para dentro do APK
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fsSL -o app/src/main/assets/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+          python3 app/src/main/assets/yt-dlp --version | tr -d '\n' > app/src/main/assets/yt-dlp.version
+          echo "yt-dlp: $(cat app/src/main/assets/yt-dlp.version)"
 
       # O runner do GitHub já vem com o Android SDK instalado (ANDROID_HOME)
       - name: Compilar APK
@@ -37,5 +47,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk VerticalDL.apk
+          V=$(cat app/src/main/assets/yt-dlp.version)
           gh release delete latest -y --cleanup-tag || true
-          gh release create latest VerticalDL.apk --latest -t "VerticalDL (última versão)" -n "APK gerado automaticamente a partir do commit ${GITHUB_SHA::7}"
+          gh release create latest VerticalDL.apk --latest -t "VerticalDL (última versão)" -n "APK gerado do commit ${GITHUB_SHA::7} · yt-dlp $V"

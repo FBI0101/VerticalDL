@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
         btnColar = findViewById(R.id.btnColar)
         progress = findViewById(R.id.progress)
         txtStatus = findViewById(R.id.txtStatus)
+        txtStatus.setTextIsSelectable(true)   // segurar para copiar o erro
 
         btnColar.setOnClickListener {
             val cm = getSystemService(ClipboardManager::class.java)
@@ -47,9 +48,10 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             status("Preparando (só demora na 1ª vez)...")
             runCatching { Engine.ensureReady(applicationContext) }
-                .onSuccess { status("Pronto. Cole um link ou compartilhe um vídeo para cá.") }
                 .onFailure { status("Erro ao iniciar: ${it.message}") }
-            Engine.checkAndUpdate(applicationContext)
+            status("Verificando atualização do downloader...")
+            val v = runCatching { Engine.checkAndUpdate(applicationContext) }.getOrNull()
+            if (!busy) status("Pronto. Cole um link ou compartilhe um vídeo para cá." + (v?.let { "\n(yt-dlp $it)" } ?: ""))
         }
 
         handleShare(intent)
@@ -92,7 +94,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 status("Pronto. Cole outro link quando quiser.")
             } catch (e: Exception) {
-                status("Erro: ${e.message?.take(400)}")
+                status("Erro: " + Engine.friendlyError(e))
             } finally {
                 setBusy(false)
             }

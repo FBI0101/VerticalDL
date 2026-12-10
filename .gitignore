@@ -3,3 +3,5 @@ build/
 local.properties
 *.iml
 .idea/
+app/src/main/assets/yt-dlp
+app/src/main/assets/yt-dlp.version

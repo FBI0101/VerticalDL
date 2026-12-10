@@ -43,17 +43,48 @@ object Engine {
         YoutubeDL.getInstance().execute(req).exitCode == 0
     }.getOrDefault(false)
 
+    /** Versão do yt-dlp que vem dentro da biblioteca youtubedl-android 0.18.1. */
+    private const val LIB_YTDLP = "2025.11.12"
+
+    private fun ytDlpDir(ctx: Context) = File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp")
+    private fun libPrefs(ctx: Context) = ctx.getSharedPreferences("youtubedl-android", Context.MODE_PRIVATE)
+
+    fun installedVersion(ctx: Context): String = YoutubeDL.getInstance().version(ctx) ?: LIB_YTDLP
+
     /**
-     * Roda ao abrir o app: confere o yt-dlp, conserta se estiver danificado,
-     * tenta atualizar e confere de novo (se a atualização quebrar, volta para a versão do app).
+     * O GitHub Actions baixa o yt-dlp mais novo para dentro do APK a cada compilação
+     * (assets/yt-dlp). Se ele for mais novo que o instalado, instala.
      */
-    suspend fun checkAndUpdate(ctx: Context) = withContext(Dispatchers.IO) {
+    private fun installBundled(ctx: Context): Boolean {
+        val bundled = runCatching {
+            ctx.assets.open("yt-dlp.version").bufferedReader().use { it.readText().trim() }
+        }.getOrNull()
+        if (bundled.isNullOrBlank() || bundled <= installedVersion(ctx)) return false
+        val dir = ytDlpDir(ctx).apply { mkdirs() }
+        val tmp = File(dir, "yt-dlp.tmp")
+        val bin = File(dir, "yt-dlp")
+        ctx.assets.open("yt-dlp").use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        bin.delete()
+        if (!tmp.renameTo(bin)) error("Falha ao instalar o yt-dlp")
+        libPrefs(ctx).edit()
+            .putString("dlpVersion", bundled)
+            .putString("dlpVersionName", "yt-dlp $bundled")
+            .commit()
+        return true
+    }
+
+    /**
+     * Roda ao abrir o app: instala o yt-dlp mais novo que veio no APK, confere,
+     * tenta atualizar pela internet e confere de novo. Se algo quebrar, conserta.
+     */
+    suspend fun checkAndUpdate(ctx: Context): String = withContext(Dispatchers.IO) {
         ytLock.withLock {
             runCatching { ensureReady(ctx) }
+            runCatching { installBundled(ctx) }
             if (!ytDlpWorks()) repairYtDlp(ctx)
-            // NIGHTLY tem as correções mais recentes do YouTube (SABR etc.)
-            runCatching { YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY) }
+            runCatching { YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE) }
             if (!ytDlpWorks()) repairYtDlp(ctx)
+            installedVersion(ctx)
         }
     }
 
@@ -63,13 +94,37 @@ object Engine {
             msg.contains("zipimport", ignoreCase = true)
     }
 
-    /** Apaga o yt-dlp danificado; o init reinstala a versão que vem dentro do app. */
+    /** Apaga o yt-dlp danificado e reinstala: primeiro o do APK, senão o da biblioteca. */
     private suspend fun repairYtDlp(ctx: Context) {
-        File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
-        File(ctx.dataDir, "shared_prefs").listFiles { f -> f.name.contains("youtubedl", ignoreCase = true) }
-            ?.forEach { it.delete() }
-        initLock.withLock { ready = false }
+        fun reset() {
+            ytDlpDir(ctx).deleteRecursively()
+            libPrefs(ctx).edit().remove("dlpVersion").remove("dlpVersionName").commit()
+            // init() não roda de novo depois da 1ª vez, então reinstala direto
+            YoutubeDL.getInstance().init_ytdlp(ctx, ytDlpDir(ctx))
+        }
         ensureReady(ctx)
+        reset()
+        if (runCatching { installBundled(ctx) }.getOrDefault(false) && !ytDlpWorks()) reset()
+    }
+
+    /** Transforma a saída do yt-dlp numa mensagem curta, mostrando a linha de ERRO real. */
+    fun friendlyError(e: Throwable): String {
+        val raw = (e.message ?: e.toString()).trim()
+        val errs = raw.lines().map { it.trim() }.filter { it.startsWith("ERROR") }
+        val main = errs.joinToString("\n").ifBlank {
+            raw.lines().filter { it.isNotBlank() && !it.trim().startsWith("WARNING") }.takeLast(3).joinToString("\n")
+        }.ifBlank { raw.takeLast(400) }
+        val dica = when {
+            main.contains("Sign in to confirm", true) || main.contains("not a bot", true) ->
+                "O YouTube pediu verificação anti-robô. Tente de novo em alguns minutos ou troque de rede (Wi-Fi/dados)."
+            main.contains("Private video", true) -> "Vídeo privado."
+            main.contains("Video unavailable", true) -> "Vídeo indisponível ou removido."
+            main.contains("Unsupported URL", true) -> "Esse site/link não é suportado."
+            main.contains("age", true) && main.contains("confirm", true) -> "Vídeo com restrição de idade (precisa de login)."
+            main.contains("HTTP Error 403", true) -> "O site bloqueou o download (403). Tente de novo em alguns minutos."
+            else -> null
+        }
+        return (if (dica != null) "$dica\n\n" else "") + main.take(600)
     }
 
     fun cleanCache(ctx: Context) {
@@ -107,13 +162,12 @@ object Engine {
             val dir = File(ctx.cacheDir, "dl/${System.currentTimeMillis()}").apply { mkdirs() }
             val req = YoutubeDLRequest(url).apply {
                 addOption("--no-playlist")
+                addOption("--no-update")
                 addOption("-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b")
                 addOption("-S", "vcodec:h264,ext:mp4:m4a")   // prefere H.264/MP4 (abre em qualquer lugar)
                 addOption("--merge-output-format", "mp4")
                 addOption("--write-info-json")   // traz o título do vídeo
                 addOption("-o", "${dir.absolutePath}/video.%(ext)s")
-                // Contorna SABR do YouTube: usa clientes que ainda entregam URL HTTPS
-                addOption("--extractor-args", "youtube:player-client=tv,ios,android,web_safari")
             }
             YoutubeDL.getInstance().execute(req, processId = null) { progress, _, _ ->
                 onProgress(progress.coerceIn(0f, 100f))
