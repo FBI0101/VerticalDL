@@ -1,0 +1,27 @@
+# VerticalDL
+
+App Android (Kotlin) que baixa um vídeo e já gera a versão 9:16:
+- fundo das laterais: preto, branco ou desfocado
+- zoom (vídeo inteiro ↔ preencher), posição horizontal e vertical
+- prévia ao vivo + frames de início/meio/fim
+- "Sem layout" salva o vídeo original
+- aparece no menu **Compartilhar** do YouTube/TikTok/Instagram
+- salva em Galeria › Movies/VerticalDL
+- atualiza o yt-dlp sozinho ao abrir
+
+Requer Android 10+.
+
+## Gerar o APK sem PC (GitHub)
+1. Crie um repositório no GitHub e envie todos estes arquivos (inclusive a pasta `.github`).
+2. Abra a aba **Actions** › "Gerar APK" (roda sozinho a cada envio).
+3. Quando terminar (~5 min), baixe o artefato **VerticalDL-apk** e instale no celular
+   (permita "instalar apps de fontes desconhecidas").
+
+## Gerar no PC
+Abra a pasta no Android Studio › Build › Build APK(s).
+
+## Arquivos principais
+- `Engine.kt` – download (yt-dlp), frames, salvar na galeria
+- `VideoLayout.kt` – conta do enquadramento (prévia e FFmpeg usam a mesma)
+- `FFmpegRunner.kt` – roda o FFmpeg embutido
+- `MainActivity.kt` – telas e fluxo
