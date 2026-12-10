@@ -24,7 +24,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Baixe e já saia no formato 9:16"
+            android:text="Baixe vídeos, divida em clipes e edite no formato 9:16"
             android:textColor="#9A9A9A"
             android:textSize="14sp" />
 
@@ -32,7 +32,7 @@
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="28dp"
             android:hint="Link do vídeo">
 
             <com.google.android.material.textfield.TextInputEditText
@@ -46,27 +46,63 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnColar"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
+                android:layout_height="52dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:text="Colar" />
+                android:text="Colar link" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnBaixar"
+                android:id="@+id/btnBiblioteca"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
+                android:layout_height="52dp"
                 android:layout_weight="2"
-                android:backgroundTint="#F08A24"
-                android:text="Baixar"
-                android:textColor="#FFFFFF" />
+                android:text="Minha biblioteca (0)" />
         </LinearLayout>
+
+        <TextView
+            style="@style/Rotulo"
+            android:layout_marginTop="20dp"
+            android:text="Duração de cada clipe" />
+
+        <Spinner
+            android:id="@+id/spinnerDuracao"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="#7FD1C3" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/layoutDuracaoCustom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="Duração em segundos (5 a 600)"
+            android:visibility="gone">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editDuracao"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLength="3" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBaixar"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#F08A24"
+            android:text="Baixar e dividir em clipes"
+            android:textColor="#FFFFFF" />
 
         <com.google.android.material.progressindicator.LinearProgressIndicator
             android:id="@+id/progress"

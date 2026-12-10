@@ -43,6 +43,7 @@ jobs:
       # Link fixo para baixar direto no celular:
       # https://github.com/<usuario>/VerticalDL/releases/latest/download/VerticalDL.apk
       - name: Publicar APK em Releases
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

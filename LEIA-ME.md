@@ -6,10 +6,16 @@ App Android (Kotlin) que baixa um vídeo e já gera a versão 9:16:
 - prévia ao vivo + frames de início/meio/fim
 - "Sem layout" salva o vídeo original
 - aparece no menu **Compartilhar** do YouTube/TikTok/Instagram
+- divide o vídeo em clipes de 30s, 50s ou duração personalizada (5–600s)
+- mantém os clipes em **Minha biblioteca** para abrir novamente no editor
 - salva em Galeria › Movies/VerticalDL
 - atualiza o yt-dlp sozinho ao abrir
 
 Requer Android 10+.
+
+## Versões das bibliotecas
+- `youtubedl-android` e FFmpeg: 0.18.1 (versão mais recente publicada no Maven Central na revisão desta atualização)
+- O workflow inclui a versão estável mais recente do executável `yt-dlp` em cada APK; o app também verifica atualizações ao abrir.
 
 ## Gerar o APK sem PC (GitHub)
 1. Crie um repositório no GitHub e envie todos estes arquivos (inclusive a pasta `.github`).

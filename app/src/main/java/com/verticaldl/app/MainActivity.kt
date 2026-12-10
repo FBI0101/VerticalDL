@@ -4,6 +4,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -13,12 +15,16 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.launch
 
-/** Tela inicial: cola/recebe o link, baixa e abre o editor. */
+/** Tela inicial: recebe links, escolhe o tamanho dos clipes e abre a biblioteca. */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var editUrl: TextInputEditText
+    private lateinit var editDuracao: TextInputEditText
+    private lateinit var layoutDuracaoCustom: View
+    private lateinit var spinnerDuracao: android.widget.Spinner
     private lateinit var btnBaixar: MaterialButton
     private lateinit var btnColar: MaterialButton
+    private lateinit var btnBiblioteca: MaterialButton
     private lateinit var progress: LinearProgressIndicator
     private lateinit var txtStatus: TextView
 
@@ -29,11 +35,28 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         editUrl = findViewById(R.id.editUrl)
+        editDuracao = findViewById(R.id.editDuracao)
+        layoutDuracaoCustom = findViewById(R.id.layoutDuracaoCustom)
+        spinnerDuracao = findViewById(R.id.spinnerDuracao)
         btnBaixar = findViewById(R.id.btnBaixar)
         btnColar = findViewById(R.id.btnColar)
+        btnBiblioteca = findViewById(R.id.btnBiblioteca)
         progress = findViewById(R.id.progress)
         txtStatus = findViewById(R.id.txtStatus)
-        txtStatus.setTextIsSelectable(true)   // segurar para copiar o erro
+        txtStatus.setTextIsSelectable(true)
+
+        spinnerDuracao.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf("30 segundos", "50 segundos", "Personalizado"),
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinnerDuracao.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                layoutDuracaoCustom.visibility = if (position == 2) View.VISIBLE else View.GONE
+            }
+        }
+        editDuracao.setText("60")
 
         btnColar.setOnClickListener {
             val cm = getSystemService(ClipboardManager::class.java)
@@ -41,15 +64,16 @@ class MainActivity : AppCompatActivity() {
             extractUrl(txt)?.let { editUrl.setText(it) } ?: toast("Nenhum link na área de transferência")
         }
         btnBaixar.setOnClickListener { iniciar() }
+        btnBiblioteca.setOnClickListener { abrirBiblioteca() }
 
         if (savedInstanceState == null) Engine.cleanCache(applicationContext)
+        atualizarBotaoBiblioteca()
 
-        // Prepara o motor, confere/conserta e atualiza o yt-dlp
         lifecycleScope.launch {
-            status("Preparando (só demora na 1ª vez)...")
+            status("Preparando o downloader...")
             runCatching { Engine.ensureReady(applicationContext) }
                 .onFailure { status("Erro ao iniciar: ${it.message}") }
-            status("Verificando atualização do downloader...")
+            status("Verificando atualização do yt-dlp...")
             val v = runCatching { Engine.checkAndUpdate(applicationContext) }.getOrNull()
             if (!busy) status("Pronto. Cole um link ou compartilhe um vídeo para cá." + (v?.let { "\n(yt-dlp $it)" } ?: ""))
         }
@@ -57,12 +81,16 @@ class MainActivity : AppCompatActivity() {
         handleShare(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::btnBiblioteca.isInitialized) atualizarBotaoBiblioteca()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)
     }
 
-    /** Recebe o link pelo botão "Compartilhar" de outros apps e já começa. */
     private fun handleShare(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND) {
             val url = extractUrl(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()) ?: return
@@ -71,28 +99,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun extractUrl(text: String): String? =
-        Regex("""https?://\S+""").find(text)?.value
+    private fun extractUrl(text: String): String? = Regex("""https?://\S+""").find(text)?.value
+
+    private fun duracaoEscolhidaSegundos(): Int? = when (spinnerDuracao.selectedItemPosition) {
+        0 -> 30
+        1 -> 50
+        else -> editDuracao.text?.toString()?.trim()?.toIntOrNull()?.takeIf { it in 5..600 }
+    }
 
     private fun iniciar() {
         if (busy) return
         val url = extractUrl(editUrl.text?.toString().orEmpty())
             ?: return toast("Cole um link válido")
+        val duracao = duracaoEscolhidaSegundos()
+            ?: return toast("Informe uma duração entre 5 e 600 segundos")
 
         setBusy(true)
         lifecycleScope.launch {
             try {
-                status("Baixando...")
+                status("Baixando o vídeo...")
                 val dl = Engine.download(applicationContext, url) { p ->
                     runOnUiThread { setProgress(p, "Baixando... ${p.toInt()}%") }
                 }
-                status("Download concluído. Abrindo editor...")
-                startActivity(
-                    Intent(this@MainActivity, EditorActivity::class.java)
-                        .putExtra(EditorActivity.EXTRA_FILE, dl.file.absolutePath)
-                        .putExtra(EditorActivity.EXTRA_TITLE, dl.title)
-                )
-                status("Pronto. Cole outro link quando quiser.")
+                status("Criando clipes de até ${duracao}s...")
+                val clips = ClipLibrary.splitAndSave(applicationContext, dl.file, dl.title, duracao) { p ->
+                    runOnUiThread { setProgress(p, "Criando clipes... ${p.toInt()}%") }
+                }
+                atualizarBotaoBiblioteca()
+                status("${clips.size} clipe(s) salvo(s) na biblioteca.")
+                startActivity(Intent(this@MainActivity, LibraryActivity::class.java))
             } catch (e: Exception) {
                 status("Erro: " + Engine.friendlyError(e))
             } finally {
@@ -101,9 +136,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun abrirBiblioteca() {
+        startActivity(Intent(this, LibraryActivity::class.java))
+    }
+
+    private fun atualizarBotaoBiblioteca() {
+        btnBiblioteca.text = "Minha biblioteca (${ClipLibrary.list(applicationContext).size})"
+    }
+
     private fun setBusy(b: Boolean) {
         busy = b
         btnBaixar.isEnabled = !b
+        btnColar.isEnabled = !b
         progress.visibility = if (b) View.VISIBLE else View.INVISIBLE
         if (b) progress.isIndeterminate = true
     }
