@@ -127,19 +127,25 @@ object Engine {
 
     // ---------------- Frames ----------------
 
-    class VideoInfo(val frames: List<Bitmap>, val durationMs: Long)
+    class VideoInfo(val frames: List<Bitmap>, val durationMs: Long, val hasAudio: Boolean)
 
-    suspend fun readInfo(file: File): VideoInfo = withContext(Dispatchers.IO) {
+    /** Lê duração, áudio e 3 frames (início/meio/fim) dentro do trecho [startMs, endMs]. */
+    suspend fun readInfo(file: File, startMs: Long = 0L, endMs: Long = 0L): VideoInfo = withContext(Dispatchers.IO) {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(file.absolutePath)
             val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val hasAudio = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            val a = startMs.coerceIn(0L, dur)
+            val b = if (endMs <= 0L || endMs > dur) dur else endMs
+            val span = (b - a).coerceAtLeast(0L)
             val frames = listOf(0.05, 0.5, 0.95).mapNotNull { f ->
-                val us = (dur * f * 1000).toLong()
-                r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 540, 960)
+                val us = ((a + span * f) * 1000).toLong()
+                r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, 540, 960)
+                    ?: r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 540, 960)
             }
             if (frames.isEmpty()) error("Não consegui ler os frames do vídeo.")
-            VideoInfo(frames, dur)
+            VideoInfo(frames, dur, hasAudio)
         } finally {
             r.release()
         }
@@ -162,10 +168,15 @@ object Engine {
         durationMs: Long,
         cfg: LayoutConfig,
         title: TitleConfig,
+        fx: Ajustes,
+        hasAudio: Boolean,
         onProgress: (Float) -> Unit,
     ): Output = withContext(Dispatchers.IO) {
         ensureReady(ctx)
         val dir = input.parentFile!!
+        // duração real do resultado (corte + velocidade), para a barra de progresso
+        val outMs = (fx.duracaoMs(durationMs) / fx.velocidade).toLong()
+        val audioOut = hasAudio && !fx.semSom
 
         // Título vira um PNG transparente 1080px de largura, sobreposto pelo FFmpeg
         val titleBmp = TitleRenderer.render(title)
@@ -185,7 +196,7 @@ object Engine {
         } else null
 
         fun build(c: LayoutConfig, out: File, codec: List<String>): List<String> {
-            val args = mutableListOf("-i", input.absolutePath)
+            val args = (Effects.trimArgs(fx, durationMs) + listOf("-i", input.absolutePath)).toMutableList()
             var next = 1
             var bgIdx: Int? = null
             if (c.fundo == Fundo.IMAGEM && bgJpg != null) {
@@ -197,12 +208,13 @@ object Engine {
                 args += listOf("-i", titlePng.absolutePath)
                 titleIdx = next++
             }
-            val filter = VideoLayout.ffmpegFilter(srcW, srcH, c, bgIdx, titleIdx, titleY)
-            return args + listOf("-filter_complex", filter, "-map", "[v]", "-map", "0:a?") +
-                codec + listOf(out.absolutePath)
+            val filter = VideoLayout.ffmpegFilter(srcW, srcH, c, bgIdx, titleIdx, titleY, fx, hasAudio)
+            val maps = if (audioOut) listOf("-map", "[v]", "-map", "[a]") else listOf("-map", "[v]", "-an")
+            return args + listOf("-filter_complex", filter) + maps + codec + listOf(out.absolutePath)
         }
 
-        val aac = listOf("-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart")
+        val aac = (if (audioOut) listOf("-c:a", "aac", "-b:a", "128k") else emptyList()) +
+            listOf("-movflags", "+faststart")
         val mp4Codecs = listOf(
             listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "23") + aac,
             // se o ffmpeg embutido não tiver x264, usa mpeg4 (sempre disponível)
@@ -214,7 +226,7 @@ object Engine {
             var last: Exception? = null
             for (codec in mp4Codecs) {
                 try {
-                    FFmpegRunner.run(ctx, build(c, out, codec), durationMs, onProgress)
+                    FFmpegRunner.run(ctx, build(c, out, codec), outMs, onProgress)
                     return out
                 } catch (e: Exception) {
                     last = e
@@ -228,10 +240,9 @@ object Engine {
             val vp9 = listOf(
                 "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "32",
                 "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
-                "-c:a", "libopus", "-b:a", "128k",
-            )
+            ) + (if (audioOut) listOf("-c:a", "libopus", "-b:a", "128k") else emptyList())
             try {
-                FFmpegRunner.run(ctx, build(cfg, out, vp9), durationMs, onProgress)
+                FFmpegRunner.run(ctx, build(cfg, out, vp9), outMs, onProgress)
                 Output(out, "Salvo em WebM com fundo transparente (para usar em editores).")
             } catch (e: Exception) {
                 val f = runMp4(cfg.copy(fundo = Fundo.COR, cor = VideoLayout.CHROMA_GREEN))

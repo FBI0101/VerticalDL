@@ -70,6 +70,49 @@
             android:orientation="vertical"
             android:padding="16dp">
 
+            <!-- ===== CORTAR ===== -->
+            <TextView
+                style="@style/Secao"
+                android:text="✂️ Cortar" />
+
+            <TextView
+                android:id="@+id/txtTrecho"
+                style="@style/Rotulo"
+                android:layout_marginTop="4dp"
+                android:text="Trecho: vídeo inteiro" />
+
+            <com.google.android.material.slider.RangeSlider
+                android:id="@+id/sldTrecho"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:valueFrom="0"
+                android:valueTo="1"
+                app:values="@array/trecho_inicial" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRecortar"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:text="Recortar quadro" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swEspelhar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Espelhar" />
+            </LinearLayout>
+
+            <View style="@style/Divisor" />
+
             <TextView
                 style="@style/Secao"
                 android:text="Fundo das laterais" />
@@ -186,13 +229,174 @@
                 android:valueFrom="0"
                 android:valueTo="100" />
 
-            <!-- ===== TÍTULO ===== -->
-            <View
+            <!-- ===== FILTROS ===== -->
+            <View style="@style/Divisor" />
+
+            <TextView
+                style="@style/Secao"
+                android:text="🎨 Filtros" />
+
+            <HorizontalScrollView
                 android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="4dp"
-                android:background="#33FFFFFF" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipsFiltro"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleLine="true"
+                    app:singleSelection="true" />
+            </HorizontalScrollView>
+
+            <!-- ===== AJUSTES ===== -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Secao"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="☀️ Ajustes" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnResetAjustes"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Restaurar" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Rotulo"
+                android:layout_marginTop="0dp"
+                android:text="Brilho" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sldBrilho"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:value="0"
+                android:valueFrom="-100"
+                android:valueTo="100" />
+
+            <TextView
+                style="@style/Rotulo"
+                android:text="Contraste" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sldContraste"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:value="0"
+                android:valueFrom="-100"
+                android:valueTo="100" />
+
+            <TextView
+                style="@style/Rotulo"
+                android:text="Saturação" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sldSaturacao"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:value="0"
+                android:valueFrom="-100"
+                android:valueTo="100" />
+
+            <TextView
+                style="@style/Rotulo"
+                android:text="Nitidez" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sldNitidez"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:value="0"
+                android:valueFrom="0"
+                android:valueTo="100" />
+
+            <!-- ===== VELOCIDADE E ÁUDIO ===== -->
+            <View style="@style/Divisor" />
+
+            <TextView
+                style="@style/Secao"
+                android:text="⏩ Velocidade e áudio" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/chipsVelocidade"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel05"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0.5×" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel075"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0.75×" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel1"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="1×" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel125"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="1.25×" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel15"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="1.5×" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/vel2"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="2×" />
+            </com.google.android.material.chip.ChipGroup>
+
+            <TextView
+                android:id="@+id/txtVolume"
+                style="@style/Rotulo"
+                android:text="Volume: 100%" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/sldVolume"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:stepSize="5"
+                android:value="100"
+                android:valueFrom="0"
+                android:valueTo="200" />
+
+            <!-- ===== TÍTULO ===== -->
+            <View style="@style/Divisor" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/swTitulo"

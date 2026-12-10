@@ -2,7 +2,13 @@ package com.verticaldl.app
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.widget.FrameLayout
+import com.google.android.material.chip.ChipDrawable
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.slider.RangeSlider
+import kotlin.math.min
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -48,7 +54,14 @@ class EditorActivity : AppCompatActivity() {
     private lateinit var file: File
     private var frames: List<Bitmap> = emptyList()
     private var durationMs = 0L
+    private var hasAudio = true
     private var frameIdx = 1
+
+    // Efeitos
+    private var preset = Preset.ORIGINAL
+    private var inicioMs = 0L
+    private var fimMs = 0L
+    private val crop = RectF(0f, 0f, 1f, 1f)
 
     private var fundo = Fundo.COR
     private var cor = Color.BLACK
@@ -83,6 +96,18 @@ class EditorActivity : AppCompatActivity() {
     private lateinit var btnGerar: MaterialButton
     private lateinit var btnSemLayout: MaterialButton
     private lateinit var btnCompartilhar: MaterialButton
+    private lateinit var sldTrecho: RangeSlider
+    private lateinit var txtTrecho: TextView
+    private lateinit var btnRecortar: MaterialButton
+    private lateinit var swEspelhar: MaterialSwitch
+    private lateinit var chipsFiltro: ChipGroup
+    private lateinit var sldBrilho: Slider
+    private lateinit var sldContraste: Slider
+    private lateinit var sldSaturacao: Slider
+    private lateinit var sldNitidez: Slider
+    private lateinit var chipsVelocidade: ChipGroup
+    private lateinit var sldVolume: Slider
+    private lateinit var txtVolume: TextView
 
     private val escolherFoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) {
@@ -117,6 +142,7 @@ class EditorActivity : AppCompatActivity() {
 
         bindViews()
         montarPaleta()
+        montarFiltros()
 
         edtTitulo.setText(videoTitle)
         swTitulo.isChecked = videoTitle.isNotBlank()
@@ -131,6 +157,10 @@ class EditorActivity : AppCompatActivity() {
                 val info = Engine.readInfo(file)
                 frames = info.frames
                 durationMs = info.durationMs
+                hasAudio = info.hasAudio
+                sldVolume.isEnabled = hasAudio
+                atualizarVolume()
+                configurarTrecho()
                 frameIdx = frames.size / 2
                 frames.forEachIndexed { i, b -> frameViews.getOrNull(i)?.setImageBitmap(b) }
                 marcarFrame()
@@ -168,6 +198,161 @@ class EditorActivity : AppCompatActivity() {
         btnGerar = findViewById(R.id.btnGerar)
         btnSemLayout = findViewById(R.id.btnSemLayout)
         btnCompartilhar = findViewById(R.id.btnCompartilhar)
+        sldTrecho = findViewById(R.id.sldTrecho)
+        txtTrecho = findViewById(R.id.txtTrecho)
+        btnRecortar = findViewById(R.id.btnRecortar)
+        swEspelhar = findViewById(R.id.swEspelhar)
+        chipsFiltro = findViewById(R.id.chipsFiltro)
+        sldBrilho = findViewById(R.id.sldBrilho)
+        sldContraste = findViewById(R.id.sldContraste)
+        sldSaturacao = findViewById(R.id.sldSaturacao)
+        sldNitidez = findViewById(R.id.sldNitidez)
+        chipsVelocidade = findViewById(R.id.chipsVelocidade)
+        sldVolume = findViewById(R.id.sldVolume)
+        txtVolume = findViewById(R.id.txtVolume)
+    }
+
+    // ---------------- Cortar / Filtros / Ajustes ----------------
+
+    private fun fmtTempo(ms: Long): String {
+        val s = ms / 1000
+        val dec = (ms % 1000) / 100
+        return "%d:%02d.%d".format(s / 60, s % 60, dec)
+    }
+
+    private fun configurarTrecho() {
+        val durS = (durationMs / 1000f).coerceAtLeast(0.2f)
+        sldTrecho.valueFrom = 0f
+        sldTrecho.valueTo = durS
+        sldTrecho.values = listOf(0f, durS)
+        sldTrecho.setLabelFormatter { v -> fmtTempo((v * 1000).toLong()) }
+        sldTrecho.addOnChangeListener { s, _, _ ->
+            inicioMs = (s.values[0] * 1000).toLong()
+            fimMs = (s.values[1] * 1000).toLong()
+            if (fimMs >= durationMs - 50) fimMs = 0L
+            atualizarTextoTrecho()
+        }
+        sldTrecho.addOnSliderTouchListener(object : RangeSlider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: RangeSlider) {}
+            override fun onStopTrackingTouch(slider: RangeSlider) { recarregarFrames() }
+        })
+        atualizarTextoTrecho()
+    }
+
+    private fun atualizarTextoTrecho() {
+        val fim = if (fimMs <= 0L) durationMs else fimMs
+        val inteiro = inicioMs == 0L && fimMs == 0L
+        txtTrecho.text = if (inteiro) {
+            "Trecho: vídeo inteiro (${fmtTempo(durationMs)})"
+        } else {
+            "Trecho: ${fmtTempo(inicioMs)} → ${fmtTempo(fim)}  (${fmtTempo(fim - inicioMs)})"
+        }
+    }
+
+    /** Atualiza as miniaturas para mostrar início/meio/fim do trecho escolhido. */
+    private fun recarregarFrames() {
+        lifecycleScope.launch {
+            runCatching { Engine.readInfo(file, inicioMs, fimMs) }.onSuccess { info ->
+                frames = info.frames
+                frameIdx = frameIdx.coerceIn(0, frames.size - 1)
+                frames.forEachIndexed { i, b -> frameViews.getOrNull(i)?.setImageBitmap(b) }
+                marcarFrame()
+                atualizar()
+            }
+        }
+    }
+
+    private fun montarFiltros() {
+        chipsFiltro.removeAllViews()
+        Preset.values().forEach { p ->
+            val chip = Chip(this).apply {
+                setChipDrawable(
+                    ChipDrawable.createFromAttributes(
+                        this@EditorActivity, null, 0, com.google.android.material.R.style.Widget_Material3_Chip_Filter,
+                    )
+                )
+                text = p.nome
+                isCheckable = true
+                isChecked = p == preset
+                setOnClickListener {
+                    preset = p
+                    marcarFiltro()
+                    atualizar()
+                }
+            }
+            chip.tag = p
+            chipsFiltro.addView(chip)
+        }
+    }
+
+    private fun marcarFiltro() {
+        for (i in 0 until chipsFiltro.childCount) {
+            (chipsFiltro.getChildAt(i) as? Chip)?.let { it.isChecked = it.tag == preset }
+        }
+    }
+
+    private fun velocidade(): Float = when (chipsVelocidade.checkedChipId) {
+        R.id.vel05 -> 0.5f
+        R.id.vel075 -> 0.75f
+        R.id.vel125 -> 1.25f
+        R.id.vel15 -> 1.5f
+        R.id.vel2 -> 2f
+        else -> 1f
+    }
+
+    private fun ajustes() = Ajustes(
+        preset = preset,
+        brilho = sldBrilho.value / 100f * 0.25f,
+        contraste = 1f + sldContraste.value / 200f,
+        saturacao = 1f + sldSaturacao.value / 100f,
+        nitidez = sldNitidez.value / 100f,
+        velocidade = velocidade(),
+        volume = sldVolume.value / 100f,
+        espelhar = swEspelhar.isChecked,
+        inicioMs = inicioMs,
+        fimMs = fimMs,
+        crop = RectF(crop),
+    )
+
+    private fun abrirRecorte() {
+        if (frames.isEmpty()) return
+        val cv = CropView(this).apply {
+            bitmap = frames[frameIdx]
+            setCrop(crop)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(16), dp(8), dp(16), 0)
+            addView(cv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(420)))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Recortar quadro")
+            .setMessage("Arraste os cantos/laterais para ajustar ou o meio para mover.")
+            .setView(box)
+            .setPositiveButton("Aplicar") { _, _ ->
+                crop.set(cv.crop)
+                atualizarBotaoRecorte()
+                atualizar()
+            }
+            .setNeutralButton("Quadro inteiro") { _, _ ->
+                crop.set(0f, 0f, 1f, 1f)
+                atualizarBotaoRecorte()
+                atualizar()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun atualizarBotaoRecorte() {
+        btnRecortar.text = if (ajustes().temCrop) "Recorte ✓ (editar)" else "Recortar quadro"
+    }
+
+    private fun atualizarVolume() {
+        val v = sldVolume.value.toInt()
+        txtVolume.text = when {
+            !hasAudio -> "Este vídeo não tem áudio"
+            v == 0 -> "Volume: sem som 🔇"
+            else -> "Volume: $v%"
+        }
     }
 
     private fun configurarEventos() {
@@ -199,6 +384,20 @@ class EditorActivity : AppCompatActivity() {
         listOf(sldZoom, sldX, sldY, sldTamanho, sldTituloY).forEach { s ->
             s.addOnChangeListener { _, _, _ -> atualizar() }
         }
+
+        // Cortar / filtros / ajustes / velocidade / volume
+        btnRecortar.setOnClickListener { abrirRecorte() }
+        swEspelhar.setOnCheckedChangeListener { _, _ -> atualizar() }
+        listOf(sldBrilho, sldContraste, sldSaturacao, sldNitidez).forEach { s ->
+            s.addOnChangeListener { _, _, _ -> atualizar() }
+        }
+        findViewById<MaterialButton>(R.id.btnResetAjustes).setOnClickListener {
+            preset = Preset.ORIGINAL
+            marcarFiltro()
+            listOf(sldBrilho, sldContraste, sldSaturacao, sldNitidez).forEach { it.value = 0f }
+            atualizar()
+        }
+        sldVolume.addOnChangeListener { _, _, _ -> atualizarVolume() }
 
         btnGerar.setOnClickListener { gerar() }
         btnSemLayout.setOnClickListener { salvarOriginal() }
@@ -349,7 +548,10 @@ class EditorActivity : AppCompatActivity() {
         val t = titleCfg()
         titleBmp?.recycle()
         titleBmp = TitleRenderer.render(t)
-        preview.setImageBitmap(VideoLayout.preview(frames[frameIdx], layoutCfg(), titleBmp, t.posY))
+        // recorte, espelho, filtro e nitidez aplicados no frame antes de montar o 9:16
+        val processed = Effects.previewFrame(frames[frameIdx], ajustes())
+        preview.setImageBitmap(VideoLayout.preview(processed, layoutCfg(), titleBmp, t.posY))
+        processed.recycle()
     }
 
     private fun marcarFrame() {
@@ -363,11 +565,13 @@ class EditorActivity : AppCompatActivity() {
     private fun gerar() {
         if (busy || frames.isEmpty()) return
         val ref = frames[frameIdx]
+        val fx = ajustes()
+        val (w, h) = Effects.croppedSize(ref.width, ref.height, fx)
         setBusy(true)
         lifecycleScope.launch {
             try {
                 val out = Engine.applyLayout(
-                    applicationContext, file, ref.width, ref.height, durationMs, layoutCfg(), titleCfg(),
+                    applicationContext, file, w, h, durationMs, layoutCfg(), titleCfg(), fx, hasAudio,
                 ) { p -> runOnUiThread { setProgresso(p, "Gerando vídeo... ${p.toInt()}%") } }
                 val uri = withContext(Dispatchers.IO) { Engine.saveToGallery(applicationContext, out.file) }
                 concluido(uri, Engine.mimeOf(out.file), out.note)

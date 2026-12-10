@@ -65,20 +65,27 @@ object VideoLayout {
         bgInput: Int? = null,
         titleInput: Int? = null,
         titleY: Int? = null,
+        fx: Ajustes = Ajustes(),
+        hasAudio: Boolean = false,
     ): String {
+        // srcW/srcH = tamanho já recortado
         val p = place(srcW, srcH, cfg)
         val size = "${OUT_W}x$OUT_H"
         val parts = mutableListOf<String>()
 
+        // Efeitos no vídeo original (recorte, espelho, filtros, nitidez, velocidade)
+        parts += "[0:v]${Effects.videoChain(fx)}[src]"
+        if (hasAudio) Effects.audioChain(fx)?.let { parts += "[0:a]$it[a]" }
+
         val fgSrc: String
         if (cfg.fundo == Fundo.DESFOCADO) {
-            parts += "[0:v]split=2[v0][v1]"
+            parts += "[src]split=2[v0][v1]"
             // desfoca numa versão pequena (rápido) e depois amplia
             parts += "[v0]scale=270:480:force_original_aspect_ratio=increase,crop=270:480," +
                 "boxblur=10:2,scale=$OUT_W:$OUT_H,setsar=1[bg]"
             fgSrc = "[v1]"
         } else {
-            fgSrc = "[0:v]"
+            fgSrc = "[src]"
             parts += when {
                 cfg.fundo == Fundo.IMAGEM && bgInput != null ->
                     "[$bgInput:v]scale=$OUT_W:$OUT_H,setsar=1,fps=30,format=yuv420p[bg]"
