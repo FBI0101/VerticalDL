@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 
 /** Download (yt-dlp), processamento (FFmpeg) e salvar na galeria. */
@@ -46,7 +47,9 @@ object Engine {
 
     // ---------------- Download ----------------
 
-    suspend fun download(ctx: Context, url: String, onProgress: (Float) -> Unit): File =
+    class Download(val file: File, val title: String)
+
+    suspend fun download(ctx: Context, url: String, onProgress: (Float) -> Unit): Download =
         withContext(Dispatchers.IO) {
             ensureReady(ctx)
             val dir = File(ctx.cacheDir, "dl/${System.currentTimeMillis()}").apply { mkdirs() }
@@ -55,15 +58,20 @@ object Engine {
                 addOption("-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b")
                 addOption("-S", "vcodec:h264,ext:mp4:m4a")   // prefere H.264/MP4 (abre em qualquer lugar)
                 addOption("--merge-output-format", "mp4")
+                addOption("--write-info-json")   // traz o título do vídeo
                 addOption("-o", "${dir.absolutePath}/video.%(ext)s")
             }
             YoutubeDL.getInstance().execute(req, processId = null) { progress, _, _ ->
                 onProgress(progress.coerceIn(0f, 100f))
             }
-            dir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            val title = runCatching {
+                JSONObject(File(dir, "video.info.json").readText()).optString("title")
+            }.getOrDefault("")
+            val file = dir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".json") }
                 ?.maxByOrNull { it.length() }
                 ?: error("O download terminou, mas o arquivo não foi encontrado.")
+            Download(file, title)
         }
 
     // ---------------- Frames ----------------
@@ -99,14 +107,27 @@ object Engine {
         srcH: Int,
         durationMs: Long,
         cfg: LayoutConfig,
+        title: TitleConfig,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         ensureReady(ctx)
         val out = File(input.parentFile, "vertical.mp4")
-        val filter = VideoLayout.ffmpegFilter(srcW, srcH, cfg)
+
+        // Título vira um PNG transparente 1080px de largura, sobreposto pelo FFmpeg
+        val titleBmp = TitleRenderer.render(title)
+        val titlePng = titleBmp?.let { bmp ->
+            File(input.parentFile, "titulo.png").also { f ->
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            }
+        }
+        val titleY = titleBmp?.let { TitleRenderer.y(it.height, title.posY) }
+        val filter = VideoLayout.ffmpegFilter(srcW, srcH, cfg, titleY)
+        val titleInput = titlePng?.let { listOf("-i", it.absolutePath) } ?: emptyList()
 
         fun args(videoCodec: List<String>) = listOf(
             "-i", input.absolutePath,
+        ) + titleInput + listOf(
             "-filter_complex", filter,
             "-map", "[v]", "-map", "0:a?",
         ) + videoCodec + listOf(

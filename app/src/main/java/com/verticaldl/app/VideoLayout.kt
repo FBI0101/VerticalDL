@@ -44,29 +44,44 @@ object VideoLayout {
 
     private fun even(v: Int) = max(2, v - v % 2)
 
-    /** filter_complex do FFmpeg. Saída rotulada [v]. */
-    fun ffmpegFilter(srcW: Int, srcH: Int, cfg: LayoutConfig): String {
+    /**
+     * filter_complex do FFmpeg. Saída rotulada [v].
+     * titleY != null => existe uma 2ª entrada (-i titulo.png) sobreposta nessa altura.
+     */
+    fun ffmpegFilter(srcW: Int, srcH: Int, cfg: LayoutConfig, titleY: Int? = null): String {
         val p = place(srcW, srcH, cfg)
         val fg = "scale=${p.w}:${p.h},setsar=1"
-        return when (cfg.fundo) {
+        val base = when (cfg.fundo) {
             Fundo.DESFOCADO ->
                 "[0:v]split=2[a][b];" +
                     // desfoca numa versão pequena (rápido) e depois amplia
                     "[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480," +
                     "boxblur=10:2,scale=$OUT_W:$OUT_H,setsar=1[bg];" +
                     "[b]$fg[fg];" +
-                    "[bg][fg]overlay=${p.x}:${p.y},format=yuv420p[v]"
+                    "[bg][fg]overlay=${p.x}:${p.y}[base]"
             else -> {
                 val cor = if (cfg.fundo == Fundo.PRETO) "black" else "white"
                 "color=c=$cor:s=${OUT_W}x$OUT_H:r=30[bg];" +
                     "[0:v]$fg[fg];" +
-                    "[bg][fg]overlay=${p.x}:${p.y}:shortest=1,format=yuv420p[v]"
+                    "[bg][fg]overlay=${p.x}:${p.y}:shortest=1[base]"
             }
+        }
+        return if (titleY != null) {
+            "$base;[base][1:v]overlay=0:$titleY,format=yuv420p[v]"
+        } else {
+            "$base;[base]format=yuv420p[v]"
         }
     }
 
     /** Gera a prévia 9:16 a partir de um frame. */
-    fun preview(frame: Bitmap, cfg: LayoutConfig, pw: Int = 270, ph: Int = 480): Bitmap {
+    fun preview(
+        frame: Bitmap,
+        cfg: LayoutConfig,
+        title: Bitmap? = null,
+        titlePosY: Float = 0f,
+        pw: Int = 270,
+        ph: Int = 480,
+    ): Bitmap {
         val out = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -86,6 +101,12 @@ object VideoLayout {
 
         val p = place(frame.width, frame.height, cfg, pw, ph)
         c.drawBitmap(frame, null, RectF(p.x.toFloat(), p.y.toFloat(), (p.x + p.w).toFloat(), (p.y + p.h).toFloat()), paint)
+
+        if (title != null) {
+            val s = pw.toFloat() / OUT_W
+            val ty = TitleRenderer.y(title.height, titlePosY) * s
+            c.drawBitmap(title, null, RectF(0f, ty, pw.toFloat(), ty + title.height * s), paint)
+        }
         return out
     }
 

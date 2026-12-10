@@ -3,7 +3,11 @@ package com.verticaldl.app
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.ImageView
+import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.materialswitch.MaterialSwitch
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
@@ -87,14 +91,14 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 status("Baixando...")
-                val file = Engine.download(applicationContext, url) { p ->
+                val dl = Engine.download(applicationContext, url) { p ->
                     runOnUiThread { setProgress(p, "Baixando... ${p.toInt()}%") }
                 }
                 status("Lendo vídeo...")
-                val info = Engine.readInfo(file)
+                val info = Engine.readInfo(dl.file)
                 setBusy(false)
                 status("Escolha o layout")
-                mostrarDialogo(file, info)
+                mostrarDialogo(dl.file, dl.title, info)
             } catch (e: Exception) {
                 setBusy(false)
                 status("Erro: ${e.message?.take(300)}")
@@ -102,7 +106,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun mostrarDialogo(file: File, info: Engine.VideoInfo) {
+    private fun mostrarDialogo(file: File, videoTitle: String, info: Engine.VideoInfo) {
         val v = layoutInflater.inflate(R.layout.dialog_layout, null)
         val frameViews = listOf<ImageView>(v.findViewById(R.id.frame0), v.findViewById(R.id.frame1), v.findViewById(R.id.frame2))
         val preview = v.findViewById<ImageView>(R.id.preview)
@@ -110,6 +114,32 @@ class MainActivity : AppCompatActivity() {
         val sldZoom = v.findViewById<Slider>(R.id.sldZoom)
         val sldX = v.findViewById<Slider>(R.id.sldX)
         val sldY = v.findViewById<Slider>(R.id.sldY)
+
+        // Título
+        val swTitulo = v.findViewById<MaterialSwitch>(R.id.swTitulo)
+        val boxTitulo = v.findViewById<View>(R.id.boxTitulo)
+        val edtTitulo = v.findViewById<TextInputEditText>(R.id.edtTitulo)
+        val sldTamanho = v.findViewById<Slider>(R.id.sldTamanho)
+        val sldTituloY = v.findViewById<Slider>(R.id.sldTituloY)
+        val grpCor = v.findViewById<RadioGroup>(R.id.grpCor)
+        val chkCaixa = v.findViewById<MaterialCheckBox>(R.id.chkCaixa)
+
+        edtTitulo.setText(videoTitle)
+        swTitulo.isChecked = videoTitle.isNotBlank()
+        boxTitulo.visibility = if (swTitulo.isChecked) View.VISIBLE else View.GONE
+
+        fun titleCfg() = TitleConfig(
+            show = swTitulo.isChecked,
+            text = edtTitulo.text?.toString().orEmpty(),
+            size = sldTamanho.value,
+            posY = sldTituloY.value / 100f,
+            cor = when (grpCor.checkedRadioButtonId) {
+                R.id.rbCorPreto -> CorTitulo.PRETO
+                R.id.rbCorAmarelo -> CorTitulo.AMARELO
+                else -> CorTitulo.BRANCO
+            },
+            caixa = chkCaixa.isChecked,
+        )
 
         info.frames.forEachIndexed { i, bmp -> frameViews.getOrNull(i)?.setImageBitmap(bmp) }
         val ref = info.frames[info.frames.size / 2]   // frame do meio para a prévia
@@ -125,9 +155,32 @@ class MainActivity : AppCompatActivity() {
             posY = sldY.value / 100f,
         )
 
-        fun atualizar() = preview.setImageBitmap(VideoLayout.preview(ref, cfg()))
-        grp.setOnCheckedChangeListener { _, _ -> atualizar() }
-        listOf(sldZoom, sldX, sldY).forEach { s -> s.addOnChangeListener { _, _, _ -> atualizar() } }
+        var titleBmp: android.graphics.Bitmap? = null
+        fun atualizar() {
+            val t = titleCfg()
+            titleBmp?.recycle()
+            titleBmp = TitleRenderer.render(t)
+            preview.setImageBitmap(VideoLayout.preview(ref, cfg(), titleBmp, t.posY))
+        }
+
+        grp.setOnCheckedChangeListener { _, id ->
+            // fundo branco pede texto preto e vice-versa
+            when (id) {
+                R.id.rbBranco -> if (grpCor.checkedRadioButtonId == R.id.rbCorBranco) grpCor.check(R.id.rbCorPreto)
+                R.id.rbPreto -> if (grpCor.checkedRadioButtonId == R.id.rbCorPreto) grpCor.check(R.id.rbCorBranco)
+            }
+            atualizar()
+        }
+        swTitulo.setOnCheckedChangeListener { _, on ->
+            boxTitulo.visibility = if (on) View.VISIBLE else View.GONE
+            atualizar()
+        }
+        grpCor.setOnCheckedChangeListener { _, _ -> atualizar() }
+        chkCaixa.setOnCheckedChangeListener { _, _ -> atualizar() }
+        edtTitulo.doAfterTextChanged { atualizar() }
+        listOf(sldZoom, sldX, sldY, sldTamanho, sldTituloY).forEach { s ->
+            s.addOnChangeListener { _, _, _ -> atualizar() }
+        }
         atualizar()
 
         MaterialAlertDialogBuilder(this)
@@ -135,7 +188,7 @@ class MainActivity : AppCompatActivity() {
             .setView(v)
             .setCancelable(false)
             .setNeutralButton("Sem layout") { _, _ -> salvarOriginal(file) }
-            .setPositiveButton("Gerar") { _, _ -> gerar(file, ref.width, ref.height, info.durationMs, cfg()) }
+            .setPositiveButton("Gerar") { _, _ -> gerar(file, ref.width, ref.height, info.durationMs, cfg(), titleCfg()) }
             .setNegativeButton("Cancelar") { _, _ -> status("Cancelado") }
             .show()
     }
@@ -151,11 +204,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun gerar(file: File, w: Int, h: Int, durationMs: Long, cfg: LayoutConfig) {
+    private fun gerar(file: File, w: Int, h: Int, durationMs: Long, cfg: LayoutConfig, title: TitleConfig) {
         setBusy(true)
         lifecycleScope.launch {
             try {
-                val out = Engine.applyLayout(applicationContext, file, w, h, durationMs, cfg) { p ->
+                val out = Engine.applyLayout(applicationContext, file, w, h, durationMs, cfg, title) { p ->
                     runOnUiThread { setProgress(p, "Gerando vídeo 9:16... ${p.toInt()}%") }
                 }
                 withContext(Dispatchers.IO) { Engine.saveToGallery(applicationContext, out) }
