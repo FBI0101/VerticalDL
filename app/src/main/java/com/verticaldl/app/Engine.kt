@@ -33,12 +33,39 @@ object Engine {
         }
     }
 
+    /** Impede que a atualização do yt-dlp aconteça ao mesmo tempo que um download. */
+    private val ytLock = Mutex()
+
     /** Atualiza o yt-dlp sozinho, para não quebrar quando os sites mudam. */
     suspend fun tryUpdate(ctx: Context): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            ensureReady(ctx)
-            YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE)?.name
-        }.getOrNull()
+        ytLock.withLock {
+            val result = runCatching {
+                ensureReady(ctx)
+                YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE)?.name
+            }.getOrNull()
+            // Confere se o yt-dlp continua funcionando depois de atualizar
+            val ok = runCatching {
+                val req = YoutubeDLRequest(emptyList<String>()).apply { addOption("--version") }
+                YoutubeDL.getInstance().execute(req).exitCode == 0
+            }.getOrDefault(false)
+            if (!ok) repairYtDlp(ctx)
+            result
+        }
+    }
+
+    private fun isCorrupted(e: Throwable): Boolean {
+        val msg = (e.message.orEmpty() + e.cause?.message.orEmpty())
+        return msg.contains("ZipImportError") || msg.contains("bad local file", ignoreCase = true) ||
+            msg.contains("zipimport", ignoreCase = true)
+    }
+
+    /** Apaga o yt-dlp danificado; o init reinstala a versão que vem dentro do app. */
+    private suspend fun repairYtDlp(ctx: Context) {
+        File(ctx.noBackupFilesDir, "youtubedl-android/yt-dlp").deleteRecursively()
+        File(ctx.dataDir, "shared_prefs").listFiles { f -> f.name.contains("youtubedl", ignoreCase = true) }
+            ?.forEach { it.delete() }
+        initLock.withLock { ready = false }
+        ensureReady(ctx)
     }
 
     fun cleanCache(ctx: Context) {
@@ -50,6 +77,20 @@ object Engine {
     class Download(val file: File, val title: String)
 
     suspend fun download(ctx: Context, url: String, onProgress: (Float) -> Unit): Download =
+        withContext(Dispatchers.IO) {
+            ytLock.withLock {
+                try {
+                    downloadOnce(ctx, url, onProgress)
+                } catch (e: Exception) {
+                    if (!isCorrupted(e)) throw e
+                    // yt-dlp danificado: restaura e tenta de novo uma vez
+                    repairYtDlp(ctx)
+                    downloadOnce(ctx, url, onProgress)
+                }
+            }
+        }
+
+    private suspend fun downloadOnce(ctx: Context, url: String, onProgress: (Float) -> Unit): Download =
         withContext(Dispatchers.IO) {
             ensureReady(ctx)
             val dir = File(ctx.cacheDir, "dl/${System.currentTimeMillis()}").apply { mkdirs() }
