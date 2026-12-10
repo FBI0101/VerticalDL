@@ -43,8 +43,7 @@ class LibraryActivity : AppCompatActivity() {
                 ).apply { bottomMargin = dp(12) }
             }
             val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(12), dp(12), dp(12))
             }
             val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -63,8 +62,23 @@ class LibraryActivity : AppCompatActivity() {
             }
             details.addView(name)
             details.addView(meta)
-            row.addView(details, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(MaterialButton(this).apply {
+            row.addView(details)
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, dp(6), 0, 0)
+            }
+            actions.addView(MaterialButton(this).apply {
+                text = "Assistir"
+                setOnClickListener {
+                    startActivity(Intent(this@LibraryActivity, PlayerActivity::class.java)
+                        .putExtra(PlayerActivity.EXTRA_FILE, clip.file.absolutePath)
+                        .putExtra(PlayerActivity.EXTRA_TITLE, "${clip.title} · clipe ${clip.part}"))
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            })
+            actions.addView(MaterialButton(this).apply {
                 text = "Editar"
                 setOnClickListener {
                     startActivity(Intent(this@LibraryActivity, EditorActivity::class.java)
@@ -72,6 +86,7 @@ class LibraryActivity : AppCompatActivity() {
                         .putExtra(EditorActivity.EXTRA_TITLE, "${clip.title} · clipe ${clip.part}"))
                 }
             })
+            row.addView(actions)
             card.addView(row)
             listContainer.addView(card)
         }

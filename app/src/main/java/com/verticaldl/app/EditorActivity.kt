@@ -1,6 +1,7 @@
 package com.verticaldl.app
 
 import android.graphics.Bitmap
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
@@ -403,6 +404,11 @@ class EditorActivity : AppCompatActivity() {
         btnSemLayout.setOnClickListener { salvarOriginal() }
         btnCompartilhar.setOnClickListener {
             ultimoVideo?.let { (uri, mime) -> ShareHelper.show(this, uri, mime, "Compartilhar em:") }
+        }
+        findViewById<MaterialButton>(R.id.btnAssistirOrigem).setOnClickListener {
+            startActivity(Intent(this, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_FILE, file.absolutePath)
+                .putExtra(PlayerActivity.EXTRA_TITLE, "Vídeo original"))
         }
     }
 

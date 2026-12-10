@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -22,6 +23,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var editDuracao: TextInputEditText
     private lateinit var layoutDuracaoCustom: View
     private lateinit var spinnerDuracao: android.widget.Spinner
+    private lateinit var rgModo: RadioGroup
+    private lateinit var boxOpcoesClipes: View
     private lateinit var btnBaixar: MaterialButton
     private lateinit var btnColar: MaterialButton
     private lateinit var btnBiblioteca: MaterialButton
@@ -38,6 +41,8 @@ class MainActivity : AppCompatActivity() {
         editDuracao = findViewById(R.id.editDuracao)
         layoutDuracaoCustom = findViewById(R.id.layoutDuracaoCustom)
         spinnerDuracao = findViewById(R.id.spinnerDuracao)
+        rgModo = findViewById(R.id.rgModo)
+        boxOpcoesClipes = findViewById(R.id.boxOpcoesClipes)
         btnBaixar = findViewById(R.id.btnBaixar)
         btnColar = findViewById(R.id.btnColar)
         btnBiblioteca = findViewById(R.id.btnBiblioteca)
@@ -63,6 +68,12 @@ class MainActivity : AppCompatActivity() {
             val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             extractUrl(txt)?.let { editUrl.setText(it) } ?: toast("Nenhum link na área de transferência")
         }
+        rgModo.setOnCheckedChangeListener { _, checkedId ->
+            val clips = checkedId == R.id.rbModoClipes
+            boxOpcoesClipes.visibility = if (clips) View.VISIBLE else View.GONE
+            btnBaixar.text = if (clips) "Baixar e dividir em clipes" else "Baixar vídeo inteiro e editar"
+        }
+        rgModo.check(R.id.rbModoOriginal)
         btnBaixar.setOnClickListener { iniciar() }
         btnBiblioteca.setOnClickListener { abrirBiblioteca() }
 
@@ -111,8 +122,11 @@ class MainActivity : AppCompatActivity() {
         if (busy) return
         val url = extractUrl(editUrl.text?.toString().orEmpty())
             ?: return toast("Cole um link válido")
-        val duracao = duracaoEscolhidaSegundos()
-            ?: return toast("Informe uma duração entre 5 e 600 segundos")
+        val separarEmClipes = rgModo.checkedRadioButtonId == R.id.rbModoClipes
+        val duracao = if (separarEmClipes) duracaoEscolhidaSegundos() else null
+        if (separarEmClipes && duracao == null) {
+            return toast("Informe uma duração entre 5 e 600 segundos")
+        }
 
         setBusy(true)
         lifecycleScope.launch {
@@ -121,13 +135,23 @@ class MainActivity : AppCompatActivity() {
                 val dl = Engine.download(applicationContext, url) { p ->
                     runOnUiThread { setProgress(p, "Baixando... ${p.toInt()}%") }
                 }
-                status("Criando clipes de até ${duracao}s...")
-                val clips = ClipLibrary.splitAndSave(applicationContext, dl.file, dl.title, duracao) { p ->
-                    runOnUiThread { setProgress(p, "Criando clipes... ${p.toInt()}%") }
+                if (separarEmClipes) {
+                    status("Criando clipes de até ${duracao}s...")
+                    val clips = ClipLibrary.splitAndSave(applicationContext, dl.file, dl.title, duracao!!) { p ->
+                        runOnUiThread { setProgress(p, "Criando clipes... ${p.toInt()}%") }
+                    }
+                    atualizarBotaoBiblioteca()
+                    status("${clips.size} clipe(s) salvo(s) na biblioteca.")
+                    startActivity(Intent(this@MainActivity, LibraryActivity::class.java))
+                } else {
+                    status("Download concluído. Abrindo editor...")
+                    startActivity(
+                        Intent(this@MainActivity, EditorActivity::class.java)
+                            .putExtra(EditorActivity.EXTRA_FILE, dl.file.absolutePath)
+                            .putExtra(EditorActivity.EXTRA_TITLE, dl.title)
+                    )
+                    status("Pronto. Cole outro link quando quiser.")
                 }
-                atualizarBotaoBiblioteca()
-                status("${clips.size} clipe(s) salvo(s) na biblioteca.")
-                startActivity(Intent(this@MainActivity, LibraryActivity::class.java))
             } catch (e: Exception) {
                 status("Erro: " + Engine.friendlyError(e))
             } finally {

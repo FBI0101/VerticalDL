@@ -24,7 +24,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Baixe vídeos, divida em clipes e edite no formato 9:16"
+            android:text="Baixe vídeos, edite e crie clipes verticais"
             android:textColor="#9A9A9A"
             android:textSize="14sp" />
 
@@ -70,30 +70,65 @@
         <TextView
             style="@style/Rotulo"
             android:layout_marginTop="20dp"
-            android:text="Duração de cada clipe" />
+            android:text="O que você quer fazer?" />
 
-        <Spinner
-            android:id="@+id/spinnerDuracao"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="4dp"
-            android:backgroundTint="#7FD1C3" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/layoutDuracaoCustom"
+        <RadioGroup
+            android:id="@+id/rgModo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:hint="Duração em segundos (5 a 600)"
-            android:visibility="gone">
+            android:orientation="vertical">
 
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/editDuracao"
+            <RadioButton
+                android:id="@+id/rbModoOriginal"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number"
-                android:maxLength="3" />
-        </com.google.android.material.textfield.TextInputLayout>
+                android:checked="true"
+                android:text="Baixar e editar o vídeo inteiro"
+                android:textColor="#FFFFFF" />
+
+            <RadioButton
+                android:id="@+id/rbModoClipes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Dividir em clipes e escolher quais editar"
+                android:textColor="#FFFFFF" />
+        </RadioGroup>
+
+        <LinearLayout
+            android:id="@+id/boxOpcoesClipes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/Rotulo"
+                android:layout_marginTop="8dp"
+                android:text="Duração de cada clipe" />
+
+            <Spinner
+                android:id="@+id/spinnerDuracao"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="4dp"
+                android:backgroundTint="#7FD1C3" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/layoutDuracaoCustom"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Duração em segundos (5 a 600)"
+                android:visibility="gone">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/editDuracao"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="number"
+                    android:maxLength="3" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBaixar"
@@ -101,7 +136,7 @@
             android:layout_height="56dp"
             android:layout_marginTop="16dp"
             android:backgroundTint="#F08A24"
-            android:text="Baixar e dividir em clipes"
+            android:text="Baixar vídeo inteiro e editar"
             android:textColor="#FFFFFF" />
 
         <com.google.android.material.progressindicator.LinearProgressIndicator
